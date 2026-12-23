@@ -164,6 +164,20 @@ class Window(QMainWindow):
         self.missing=QCheckBox('Shortages only')
         self.missing.toggled.connect(self.render)
         row(r,self.summary,None,self.missing,button('Copy list',self.copy,True))
+        self.timeline=QWidget()
+        tools=QHBoxLayout(self.timeline)
+        tools.setContentsMargins(0,0,0,0)
+        self.phase=QComboBox()
+        self.phase.setMinimumWidth(205)
+        self.phase.activated.connect(self.render)
+        self.mine=QCheckBox('My skills only')
+        self.mine.toggled.connect(self.render)
+        tools.addWidget(self.phase)
+        tools.addWidget(self.mine)
+        tools.addStretch()
+        tools.addWidget(label('Mint = you   /   Gold = team'))
+        self.timeline.hide()
+        r.addWidget(self.timeline)
         self.bar=QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setValue(0)
@@ -183,7 +197,7 @@ class Window(QMainWindow):
         r.addWidget(self.table,1)
         self.detail=label('Select a material to locate stock or plan a craft.')
         self.detail.setWordWrap(True)
-        self.detail.setFixedHeight(57)
+        self.detail.setFixedHeight(60)
         r.addWidget(self.detail)
         self.craft=button('Break into ingredients',self.expand)
         row(r,self.craft,button('Reset recipes',self.reset),None,label('Stock excludes locked slots'))
@@ -388,8 +402,8 @@ class Window(QMainWindow):
     def describe(self,*args):
         if self.mode.currentText()!='Claim plan':
             i=self.table.currentRow()
-            if 0<=i<len(getattr(self,'personal',[])):
-                msg=self.personal[i][1]
+            if 0<=i<len(getattr(self,'display_details',[])):
+                msg=self.display_details[i]
                 self.detail.setText(msg[:175]+('…' if len(msg)>175 else ''))
                 self.detail.setToolTip(msg)
             return
@@ -432,25 +446,76 @@ class Window(QMainWindow):
                     'Levels reported by Bitjita. Missing skills are excluded from personal tasks.'))
             self.summary.setText(self.profile['name']+'  /  Skills')
         else:
-            headers=['Contribution','Short','Skill','You / Min','Task']
-            self.personal,unknown=tasks(self.data,self.goals,self.recipes,self.profile,ROOT,mode)
-            self.summary.setText(f'{len(self.personal)} skill matches'+(f'   ·   {unknown} unchecked' if unknown else ''))
+            headers=['Step  /  Material','Qty','Skill','You / Min','Action']
+            plan=tasks(self.data,self.goals,self.recipes,self.profile,ROOT)
+            selected=self.phase.currentData()
+            self.phase.clear()
+            self.phase.addItem('All stages',None)
+            self.mine.setVisible(mode=='My tasks')
+            choices={}
+            self.stage_rows=[]
+            for stage,mine,fields,detail in plan:
+                action=fields[-1]
+                if mode!='My tasks' and (action!=mode or not mine):continue
+                if mode=='My tasks' and self.mine.isChecked() and not mine:continue
+                title={'Craft':'Craft','Research':'Research','Build':'Build'}.get(action,'Gather & source')
+                choices[stage]=f'Stage {stage}  ·  {title}'
+                self.stage_rows.append((stage,mine,fields,detail))
+            for stage,title in choices.items():self.phase.addItem(title,stage)
+            self.phase.setCurrentIndex(max(0,self.phase.findData(selected)))
+            selected=self.phase.currentData()
+            self.stage_rows=[x for x in self.stage_rows if not selected or x[0]==selected]
+            for stage,mine,fields,detail in self.stage_rows:
+                self.personal.append((fields,f'Stage {stage}   /   '+detail))
+            unknown=sum(x[2][-1]=='Scan' for x in plan)
+            count=len(self.personal)
+            matches=sum(x[1] for x in self.stage_rows)
+            total=f"{count} step"+('s' if count!=1 else '')
+            matched=f"{matches} skill match"+('es' if matches!=1 else '')
+            self.summary.setText(total+'   ·   '+matched+(f'   ·   {unknown} unchecked' if unknown else ''))
         self.table.setHorizontalHeaderLabels(headers)
         self.lines=[]
         self.detail.setText('No inventory matches.' if mode=='Inventory' else 'No matches yet. Scan ingredients or check the claim plan.')
+        timeline=mode in ('My tasks','Craft','Gather')
+        prev=None
+        offset=0
+        self.display_details=[]
         for i,(fields,detail) in enumerate(self.personal):
-            self.lines.append('  |  '.join(fields)+'  •  '+detail)
+            if timeline:
+                stage,mine,_,_=self.stage_rows[i]
+                if prev!=stage:
+                    prev=stage
+                    title=choices[stage]
+                    self.lines.append(title)
+                    self.table.insertRow(i+offset)
+                    heading=QTableWidgetItem('  '+title)
+                    heading.setBackground(QColor('#284354'))
+                    heading.setForeground(QColor('#c5e6fa'))
+                    heading.setFlags(Qt.ItemIsEnabled)
+                    self.table.setItem(i+offset,0,heading)
+                    self.table.setSpan(i+offset,0,1,5)
+                    self.display_details.append(title)
+                    offset+=1
+            i+=offset
+            self.display_details.append(detail)
+            owner=('You' if mine else 'Team')+'  |  ' if timeline else ''
+            self.lines.append(owner+'  |  '.join(fields)+'  •  '+detail)
             self.table.insertRow(i)
             for j,value in enumerate(fields):
                 cell=QTableWidgetItem(value)
                 cell.setToolTip(detail if j==0 else value)
-                if j==4:cell.setForeground(QColor('#70dfbd'))
+                if j==4:
+                    color='#70dfbd'
+                    if timeline and not mine:color='#ffca81'
+                    cell.setForeground(QColor(color))
                 self.table.setItem(i,j,cell)
-        if self.personal:self.table.setCurrentCell(0,0)
+        if self.personal:self.table.setCurrentCell(1 if timeline else 0,0)
+        self.table.scrollToTop()
         self.describe()
 
     def render(self):
         if not self.data:return
+        self.table.clearSpans()
         self.list.clear()
         for g in self.goals:self.list.addItem((str(g['qty'])+' × ' if 'qty' in g else '')+g['name'])
         self.need,self.stock,self.names,self.locations,self.jobs,steps=calculate(*self.data,self.goals,self.recipes)
@@ -463,6 +528,9 @@ class Window(QMainWindow):
             self.status.setText('Load a focused player to view skill matches.')
             return
         self.filtertext.setVisible(mode=='Inventory')
+        self.timeline.setVisible(mode in ('My tasks','Gather','Craft'))
+        if getattr(self,'last_mode',None)!=mode:self.phase.setCurrentIndex(0)
+        self.last_mode=mode
         normal=mode=='Claim plan'
         self.bar.setVisible(normal)
         self.missing.setVisible(normal)
@@ -510,7 +578,9 @@ class Window(QMainWindow):
 
     def copy(self):
         if not self.data:return
-        QApplication.clipboard().setText('\n'.join([self.title.text(),self.steps.text()]+self.lines))
+        header=[self.title.text()]
+        if self.mode.currentText()=='Claim plan':header.append(self.steps.text())
+        QApplication.clipboard().setText('\n'.join(header+self.lines))
         self.status.setText('Copied the current list to the clipboard.')
 
 

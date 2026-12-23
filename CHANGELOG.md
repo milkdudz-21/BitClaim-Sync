@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Ordered missing materials by dependency and added numbered stages through research and construction.
+- Added stage selection, personal skill filtering and team indicators.
+- Included step references and input requirements in task details and copied lists.
+- Increased recipe traversal depth and added ordering tests.
+
 ## 0.2.0
 
 - Added player skill sync, gathering and crafting recommendations, and ingredient scanning.

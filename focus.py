@@ -50,7 +50,7 @@ def explore(data,goals,manual,root,fetch=True,notify=lambda s:None):
     info={}
     pending=[]
     calls=0
-    for depth in range(9):
+    for depth in range(40):
         need,stock,names,*_=calculate(*data,goals,routes)
         pending=[k for k in need if k.startswith('item:') and stock[k]<need[k] and k not in info]
         if not pending:break
@@ -80,38 +80,92 @@ def explore(data,goals,manual,root,fetch=True,notify=lambda s:None):
         if not changed:break
     return routes,info
 
-def tasks(data,goals,manual,profile,root,mode):
-    routes,info=explore(data,goals,manual,root,False)
-    need,stock,names,locations,jobs,steps=calculate(*data,goals,routes)
-    rows=[]
-    unseen=0
-    for k,n in need.items():
-        q=n-stock[k]
-        if q<=0 or k=='supplies':continue
-        d=info.get(k)
-        if not d:
-            unseen+=1
-            continue
-        valid=[s for s in d['gather'] if eligible(s['req'],profile)]
-        route=routes.get(k)
-        if valid and mode!='Craft':
-            s=valid[0]
-            req=s['req']
-            details='   •   '.join(filter(None,[s['site'],s['tool'],f"{s['chance']:.2%} per effort" if s['chance'] else 'Yield varies']))
-            if len(valid)>1:details+='   /   Also: '+', '.join(x['site'] for x in valid[1:5])
-            action='Gather'
-        elif route and mode!='Gather' and d['craft'] and eligible(d['craft']['req'],profile):
-            r=d['craft']
-            req=r['req']
-            count=jobs[k][0]
-            items=', '.join(f"{int(x['quantity'])*count:,} × {names.get(key(x),key(x))}" for x in route['inputs'])
-            details=f"{count:,} batches · {r['station']} · {r['tools']}   /   {items}"
-            ready=all(stock[key(x)]>=need[key(x)] for x in route['inputs'])
-            action='Craft' if ready else 'Prep'
-            if not ready:details='Inputs short  /  '+details
-        else:continue
-        skill=' + '.join(x[2] for x in req)
-        levels=', '.join(f"{profile['levels'][i]} / {lv}" for i,lv,_ in req)
-        rows.append(([names[k],f'{q:,}',skill,levels,action],details))
-    return sorted(rows,key=lambda r:(r[0][4]!='Gather',r[0][0])),unseen
+def ordered_tasks(data,goals,routes,info,profile):
+    """Give each shortage a stage after all of its outstanding inputs."""
+    need,stock,names,_,jobs,research=calculate(*data,goals,routes)
+    pending={k for k,n in need.items() if n>stock[k]}
+    stages={}
+    parents={}
+    def stage(k):
+        if k not in stages:
+            inputs=routes[k]['inputs'] if k in jobs else []
+            deps={key(s) for s in inputs if key(s) in pending}
+            parents[k]=deps
+            stages[k]=1+max((stage(x) for x in deps),default=0)
+            if k in jobs:stages[k]=max(2,stages[k])
+        return stages[k]
 
+    def requirements(k):
+        d=info.get(k,{})
+        if k in jobs:
+            r=routes[k]
+            return r.get('req') or (d.get('craft') or {}).get('req',[]),None
+        sources=d.get('gather',[])
+        if sources:
+            source=next((x for x in sources if eligible(x['req'],profile)),sources[0])
+            return source['req'],source
+        return [],None
+
+    def order(k):
+        req,_=requirements(k)
+        return stage(k),not eligible(req,profile),names[k].casefold(),k
+
+    keys=sorted(pending,key=order)
+    numbers={k:i for i,k in enumerate(keys,1)}
+    uses={}
+    for parent,deps in parents.items():
+        for dep in deps:
+            uses.setdefault(dep,[]).append(parent)
+    rows=[]
+    for k in keys:
+        req,source=requirements(k)
+        mine=eligible(req,profile)
+        skill=' + '.join(x[2] for x in req) or '—'
+        levels=', '.join(f"{profile['levels'].get(i,'?')} / {lv}" for i,lv,_ in req) or '—'
+        amount=need[k]-stock[k]
+        if k in jobs:
+            r=routes[k]
+            count,station=jobs[k]
+            deps=sorted(numbers[x] for x in parents[k])
+            wait='After '+', '.join('#'+str(i) for i in deps) if deps else 'Inputs in stock'
+            items=', '.join(f"{int(x['quantity'])*count:,} × {names[key(x)]}" for x in r['inputs'])
+            detail='  ·  '.join(filter(None,[wait,f'{count:,} batches at {station}',r.get('tools'),items]))
+            action='Craft'
+        elif source:
+            action='Gather'
+            detail='  ·  '.join(filter(None,[source['site'],source.get('tool'),
+                f"{source['chance']:.2%} per effort" if source.get('chance') else 'Yield varies']))
+        elif k=='supplies':
+            action='Supply'
+            detail='Replenish the claim reserve before starting research.'
+        elif k not in info and k.startswith('item:'):
+            action='Scan'
+            detail='Recipe not checked. Run Scan ingredients to resolve this step.'
+        else:
+            action='Source'
+            detail='No supported production route. Obtain from storage, trade or another player.'
+        if k in uses:
+            outputs=sorted(uses[k],key=numbers.get)
+            detail+='   /   Used for '+', '.join(f'#{numbers[x]} {names[x]}' for x in outputs)
+        if req and not mine:
+            detail='Team needed · '+detail
+        elif not req and action in ('Craft','Gather'):
+            detail='Verify skill requirements · '+detail
+        rows.append((stages[k],mine,[f"#{numbers[k]}  {names[k]}",f'{amount:,}',skill,levels,action],detail))
+    last=max(stages.values(),default=0)
+    for name in research:
+        last+=1
+        t=next(x for x in data[1] if x['name']==name and not x['isResearched'])
+        cost=', '.join(f"{s['quantity']:,} × {names[key(s)]}" for s in t['input'])
+        detail=f"Research {name} at the claim. {int(t['suppliesCost']):,} supplies. "+cost
+        rows.append((last,False,[f'#{len(rows)+1}  {name}','1','Claim','—','Research'],detail))
+    for goal in goals:
+        if 'tid' in goal:continue
+        detail='Build after research. '+', '.join(f"{int(s['quantity'])*goal['qty']:,} × {names[key(s)]}" for s in goal['inputs'])
+        rows.append((last+1,False,[f"#{len(rows)+1}  {goal['name']}",str(goal['qty']),'Claim','—','Build'],detail))
+    return rows
+
+
+def tasks(data,goals,manual,profile,root):
+    routes,info=explore(data,goals,manual,root,False)
+    return ordered_tasks(data,goals,routes,info,profile)

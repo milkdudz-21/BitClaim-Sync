@@ -12,12 +12,20 @@ Download [BitClaimSync.exe](https://github.com/milkdudz-21/BitClaim-Sync/release
 4. Shortages only hides covered lines. Copy list places the research order and missing amounts on the clipboard. Craft rows are planned outputs, so avoid buying both outputs and ingredients.
 5. Sync now updates public stock and research. Reopening refreshes the last claim. Each claim has independent goals and recipe selections in %LOCALAPPDATA%/BitClaimSync/plans.json. Enter submits the focused search. No global shortcuts.
 
+## Follow an upgrade from start to finish
+
+Open **My tasks** for the complete numbered sequence. Stage 1 collects missing resources and trade goods. Later stages group independent crafts that can be done together. Research prerequisites follow in sequence, then planned buildings. Stock already covering a requirement removes that work. The planner chooses one production path and combines shared shortages, so a material needed by several goals appears once.
+
+- Select a row to see how to obtain the material, earlier step numbers it depends on and which later steps use it. Hover over long details for the full list.
+- Choose a stage to focus on one part of the plan. **My skills only** hides team steps. Gather and Craft show your own matches in plan order. Original numbers stay the same across filters for a given plan. Syncing inventory or changing goals can renumber the plan.
+- Mint actions match the focused character. Gold marks team work, claim actions or unverified requirements. Scan indicates a missing lookup. Source indicates a material without a supported production route. Copy list includes stage headings and the visible numbered steps.
+
 ## Match tasks to a player
 
-Enter an exact character name under Focus player and press Enter or Load skills. The first ingredient scan can take several minutes. The selector near Scan ingredients switches among Claim plan, My tasks, Gather, Craft, Skill levels and Inventory. The personal views compare every reported level requirement with the focused player. Missing skill data never qualifies a task. Changing the player switches the inventory too.
+Enter an exact character name under Focus player and press Enter or Load skills. The first ingredient scan can take several minutes. The selector near Scan ingredients switches among Claim plan, My tasks, Gather, Craft, Skill levels and Inventory. The personal views compare every reported level requirement with the focused player. Missing skill data never qualifies a task as a personal match. Changing the player switches the inventory too.
 
-- Select a task for its source, yield chance or station, tool and inputs. Hover for long details. You / Min shows current versus required skill. Gather quantities are shortages, not guaranteed yields. Prep means the skill matches but inputs are short. Craft indicates sufficient reported inputs. Neither checks access, equipped tools, knowledge or station availability.
-- The personal plan explores ingredient branches automatically, even through work that needs another specialist. It picks one guaranteed non-unpacking recipe with the fewest input stacks and stops at gathering sources. Alternative methods may exist. Manual expansions take priority. Scans run up to nine levels and 55 new item lookups at a time. Repeat Scan ingredients for unchecked tasks or after changing goals. Cargo stays a direct requirement. Local recipe lookups are reused for 24 hours.
+- Select a task for its source, yield chance or station, tool and inputs. Hover for long details. You / Min shows current versus required skill. Gather quantities are shortages, not guaranteed yields. Craft steps show either prerequisite numbers or inputs in stock. Skill checks exclude access, equipped tools, knowledge and station availability.
+- The personal plan explores ingredient branches automatically, even through work that needs another specialist. It picks one guaranteed non-unpacking recipe with the fewest input stacks and stops at gathering sources. Alternative methods may exist. Manual expansions take priority. Scans run up to 40 levels and 55 new item lookups at a time. Repeat Scan ingredients for unchecked tasks or after changing goals. Cargo stays a direct requirement. Local recipe lookups are reused for 24 hours.
 - Inventory shows materials by source. Filter by name and select a row to locate stacks. The checkboxes recalculate all views. Bags includes the player inventory and wallet. House includes the focused character’s returned home containers, even outside the selected claim. Claim includes reported claim buildings. Duplicate container IDs count once. Toolbelts, private settlement stashes, personal caches and locked slots are excluded. Claim supplies remain a separate balance regardless of storage filters.
 - Sync now reloads skills, personal stock and the claim. Saved skills are labeled if unavailable. Inventory is read at runtime. The local plan stores the player name, ID, skill levels, goals and selected recipes. Review copied lists before sharing, especially inventory locations.
 
@@ -66,7 +74,19 @@ Combine a building and settlement research in one plan.
 
 ![Personal tasks](screenshots/tasks.png)
 
-Skill-qualified tasks across the recipe chain.
+The full upgrade sequence starts with shared gathering needs.
+
+![My skills only](screenshots/mine.png)
+
+Filter to personal contributions while keeping the original step numbers.
+
+![Craft stage](screenshots/stage.png)
+
+One stage groups independent crafts.
+
+![Final stage](screenshots/finish.png)
+
+The last research step lists supplies and material costs.
 
 ![Gathering](screenshots/gather.png)
 

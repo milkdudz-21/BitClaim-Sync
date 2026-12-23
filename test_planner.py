@@ -47,3 +47,26 @@ class PlayerTests(unittest.TestCase):
         merged,_,counts=combine(({'supplies':0},[],dict(buildings=[crate])),sources,'6')
         self.assertEqual(counts['item:1'],{'Bags':2,'House':7})
         self.assertEqual(calculate(*merged,[],{})[1]['item:1'],9)
+
+class OrderTests(unittest.TestCase):
+    def test_chain_and_team(self):
+        from focus import ordered_tasks
+        data=({'supplies':100},[dict(id='1',name='Upgrade',isResearched=False,
+              requirements=[],cannotBeResearched=False,input=[item(3,2)],items=[dict(itemId=3,name='Book')],
+              suppliesCost='10')],{'buildings':[]})
+        routes={'item:3':dict(inputs=[item(2,2)],names={'2':'Paper'},station='Desk',output=1,
+                              req=[('7',50,'Scholar')]),
+                'item:2':dict(inputs=[item(1,3)],names={'1':'Logs'},station='Mill',output=1,
+                              req=[('3',1,'Carpentry')])}
+        info={'item:1':dict(gather=[dict(req=[('2',2,'Forestry')],site='Tree')])}
+        player=dict(levels={'7':37,'2':62,'3':55})
+        plan=ordered_tasks(data,[dict(tid='1')],routes,info,player)
+        self.assertEqual([x[0] for x in plan],[1,2,3,4])
+        self.assertEqual([x[1] for x in plan],[True,True,False,False])
+        self.assertEqual([x[2][1] for x in plan],['12','4','2','1'])
+        self.assertIn('After #2',plan[2][3])
+        self.assertIn('#2 Paper',plan[0][3])
+        self.assertEqual(plan[-1][2][-1],'Research')
+        data[2]['buildings'].append(dict(buildingName='Depot',inventory=[dict(contents=item(2,4))]))
+        plan=ordered_tasks(data,[dict(tid='1')],routes,info,player)
+        self.assertEqual([x[2][-1] for x in plan],['Craft','Research'])
