@@ -1,0 +1,523 @@
+from storage import personal_stock, combine
+from focus import lookup, explore, tasks, describe as item_details
+from planner import calculate,recipe,building,api,sync
+import sys,json,os
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,
+    QLabel,QPushButton,QLineEdit,QComboBox,QListWidget,QTableWidget,QTableWidgetItem,
+    QHeaderView,QSpinBox,QCheckBox,QProgressBar,QAbstractItemView,QFrame)
+from PySide6.QtCore import Qt,QTimer
+from PySide6.QtGui import QColor
+
+ROOT=Path(os.getenv('LOCALAPPDATA',Path.home()))/'BitClaimSync'
+CSS="""
+QWidget {background:#101922;color:#e8f0f4;font: 10pt "Segoe UI";}
+QFrame#card {background:#18252f;border:1px solid #2a3b47;border-radius:12px;}
+QLabel,QCheckBox {background:transparent;}
+QLabel#brand {font:700 17pt "Segoe UI";color:#72e2c2}
+QLabel#title {font:600 19pt "Segoe UI";}
+QLabel#section {font:600 12pt "Segoe UI";}
+QLabel#muted {color:#a0b6c5;}
+QLabel#accent {color:#72e2c2;font-weight:600;}
+QPushButton,QLineEdit,QComboBox,QSpinBox {border:1px solid #364957;background:#203341;border-radius:6px;padding:7px;}
+QPushButton:hover {background:#304858;}
+QPushButton#go {color:#102028;background:#70dfbd;font-weight:600;}
+QPushButton#go:hover {background:#98f2d6;}
+QPushButton:disabled {color:#788c99;background:#23323c;}
+QListWidget,QTableWidget {background:#14212b;border:none;outline:0;alternate-background-color:#192833;selection-background-color:#23544f;}
+QListWidget::item {padding:8px;}
+QHeaderView::section {background:#233542;color:#c2d2db;border:none;text-align:left;padding:8px;}
+QProgressBar {background:#2a404d;border:none;border-radius:4px;max-height:8px;}
+QProgressBar::chunk {background:#6ce1bc;border-radius:4px;}
+"""
+
+def label(text,style='muted'):
+    w=QLabel(text)
+    w.setTextFormat(Qt.PlainText)
+    w.setObjectName(style)
+    return w
+
+def button(text,fn,primary=False):
+    b=QPushButton(text)
+    b.clicked.connect(fn)
+    if primary: b.setObjectName('go')
+    return b
+
+def row(layout,*widgets):
+    h=QHBoxLayout()
+    for w in widgets:
+        if w is None: h.addStretch()
+        else: h.addWidget(w)
+    layout.addLayout(h)
+
+def card(layout,stretch):
+    frame=QFrame()
+    frame.setObjectName('card')
+    layout.addWidget(frame,stretch)
+    box=QVBoxLayout(frame)
+    box.setContentsMargins(18,18,18,18)
+    box.setSpacing(11)
+    return box
+
+
+class Window(QMainWindow):
+    def __init__(self, demo=False):
+        super().__init__()
+        self.demo=demo
+        self.setWindowTitle('BitClaim Sync')
+        self.resize(1190,795)
+        self.setMinimumSize(1080,690)
+        self.pool=ThreadPoolExecutor(1)
+        self.data=None
+        self.keys=[]
+        self.goals=[]
+        self.recipes={}
+        self.state={}
+        self.file=ROOT/'plans.json'
+        if not demo and self.file.exists():
+            try: self.state=json.loads(self.file.read_text())
+            except (ValueError,OSError): pass
+        self.main=QWidget()
+        self.setCentralWidget(self.main)
+        v=QVBoxLayout(self.main)
+        v.setContentsMargins(24,18,24,14)
+        v.setSpacing(14)
+        self.search=QLineEdit()
+        self.search.setPlaceholderText('Claim name')
+        self.search.setMaximumWidth(210)
+        self.search.returnPressed.connect(self.find)
+        self.results=QComboBox()
+        self.results.setFixedWidth(235)
+        self.results.activated.connect(self.select)
+        self.results.addItem('Choose a claim')
+        row(v,label('◆  BitClaim Sync','brand'),None,self.search,button('Search',self.find),
+            self.results,button('Sync now',self.reload,True))
+        self.title=label('Find your settlement','title')
+        self.meta=label('Search by claim name, then choose your region.')
+        self.stamp=label('','accent')
+        row(v,self.title,self.meta,None,self.stamp)
+        self.profile=self.state.get('profile')
+        self.sources={}
+        self.failed=[]
+        self.raw=None
+        self.player=QLineEdit()
+        self.player.setPlaceholderText('Player name')
+        self.player.setMaximumWidth(175)
+        self.player.returnPressed.connect(self.focus_player)
+        self.mode=QComboBox()
+        self.mode.addItems(['Claim plan','My tasks','Gather','Craft','Skill levels','Inventory'])
+        self.mode.currentTextChanged.connect(self.render)
+        self.mode.setEnabled(True)
+        self.badge=label('Choose a player to filter tasks','accent')
+        self.note=''
+        row(v,label('Focus player','section'),self.player,button('Load skills',self.focus_player),
+            self.badge,None,button('Scan ingredients',self.scan),self.mode)
+        self.filters=[]
+        for text in ['Bags','House','Claim']:
+            cb=QCheckBox(text)
+            cb.setChecked(True)
+            cb.toggled.connect(self.recount)
+            self.filters.append(cb)
+        self.filtertext=QLineEdit()
+        self.filtertext.setPlaceholderText('Filter inventory…')
+        self.filtertext.setMaximumWidth(190)
+        self.filtertext.textChanged.connect(self.render)
+        self.filtertext.hide()
+        self.source_note=label('')
+        row(v,label('Count stock from'),*self.filters,self.source_note,None,self.filtertext)
+        body=QHBoxLayout()
+        body.setSpacing(15)
+        v.addLayout(body,1)
+        l=card(body,3)
+        r=card(body,7)
+        l.addWidget(label('Upgrade goals','section'))
+        self.tech=QComboBox()
+        self.tech.setMinimumContentsLength(18)
+        self.tech.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        l.addWidget(self.tech)
+        l.addWidget(button('＋  Add research',self.addtech))
+        self.build=QComboBox()
+        self.build.setEditable(True)
+        self.build.setInsertPolicy(QComboBox.NoInsert)
+        self.build.setMinimumContentsLength(18)
+        self.build.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.build.lineEdit().setPlaceholderText('Find building…')
+        self.build.completer().setFilterMode(Qt.MatchContains)
+        self.build.completer().setCaseSensitivity(Qt.CaseInsensitive)
+        self.qty=QSpinBox()
+        self.qty.setRange(1,999)
+        self.qty.setPrefix('× ')
+        self.loadbutton=button('Load building catalog',self.catalogue)
+        l.addWidget(self.loadbutton)
+        row(l,self.build,self.qty)
+        l.addWidget(button('＋  Add building',self.addbuilding))
+        self.list=QListWidget()
+        l.addWidget(self.list,1)
+        l.addWidget(button('Remove selected goal',self.remove))
+        self.steps=label('')
+        self.steps.setWordWrap(True)
+        self.steps.setMaximumHeight(95)
+        l.addWidget(self.steps)
+        self.summary=label('Materials','section')
+        self.missing=QCheckBox('Shortages only')
+        self.missing.toggled.connect(self.render)
+        row(r,self.summary,None,self.missing,button('Copy list',self.copy,True))
+        self.bar=QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setValue(0)
+        r.addWidget(self.bar)
+        self.table=QTableWidget(0,5)
+        self.table.setHorizontalHeaderLabels(['Material','Need','In stock','Short','Action'])
+        self.table.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
+        for i,width in enumerate((79,90,78,104),1):self.table.setColumnWidth(i,width)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.currentCellChanged.connect(self.describe)
+        r.addWidget(self.table,1)
+        self.detail=label('Select a material to locate stock or plan a craft.')
+        self.detail.setWordWrap(True)
+        self.detail.setFixedHeight(57)
+        r.addWidget(self.detail)
+        self.craft=button('Break into ingredients',self.expand)
+        row(r,self.craft,button('Reset recipes',self.reset),None,label('Stock excludes locked slots'))
+        self.status=label('Read-only   /   Bitjita public data   •   Plans stay on this PC')
+        self.status.setWordWrap(True)
+        v.addWidget(self.status)
+        self.timer=QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        if self.profile:
+            self.player.setText(self.profile['name'])
+            self.badge.setText(self.profile['name']+'  ·  Saved skills')
+            self.mode.setCurrentText(self.state.get('mode','My tasks'))
+        if self.state.get('last'):
+            self.run(lambda:self.refresh_data(self.state['last']),self.refreshed,'Refreshing saved claim…')
+
+    def run(self,fn,done,msg):
+        if self.timer.isActive():return
+        self.main.setEnabled(False)
+        self.status.setText(msg)
+        self.done=done
+        self.task=self.pool.submit(fn)
+        self.timer.start(80)
+
+    def poll(self):
+        if not self.task.done():
+            if self.note:self.status.setText(self.note)
+            return
+        self.note=''
+        self.timer.stop()
+        self.main.setEnabled(True)
+        self.status.setText('Bitjita   /   Public inventory snapshot   •   Check access and reserves before spending.')
+        try:self.done(self.task.result())
+        except Exception as e:self.status.setText('Update stopped • '+str(e)[:145]+'   Try again or choose another goal.')
+
+    def find(self):
+        q=self.search.text().strip()
+        if q:self.run(lambda:api('claims',q=q,limit=100)['claims'],self.found,'Finding claims…')
+
+    def found(self,claims):
+        self.results.clear()
+        self.results.addItem('Choose a claim')
+        for c in claims:self.results.addItem(f"{c['name']} · {c['regionName']} ({c['regionId']})",str(c['entityId']))
+        if len(claims)==1:
+            self.results.setCurrentIndex(1)
+            self.select()
+        elif claims:self.results.showPopup()
+        else:self.status.setText('No claims found. Try a shorter name.')
+
+    def select(self):
+        cid=self.results.currentData()
+        if cid:self.run(lambda:self.refresh_data(cid),self.refreshed,'Reading research and storage…')
+
+    def reload(self):
+        if self.data or self.state.get('last'):
+            cid=self.cid if self.data else self.state['last']
+            self.run(lambda:self.refresh_data(cid),self.refreshed,'Refreshing claim and player skills…')
+        else:self.find()
+
+    def refresh_data(self,cid):
+        data=sync(cid)
+        if self.profile:
+            try:
+                profile=lookup(self.profile['name'])
+                return data,profile,personal_stock(profile['pid'])
+            except Exception:return data,None,({},['Bags','House'])
+        return data,None,({},[])
+
+    def refreshed(self,result):
+        data,profile,(self.sources,self.failed)=result
+        if profile:
+            self.profile=profile
+            self.badge.setText(profile['name']+'  ·  Skills synced')
+        elif self.profile:
+            self.badge.setText(self.profile['name']+'  ·  Saved skills')
+        self.loaded(data)
+
+    def focus_player(self):
+        name=self.player.text().strip()
+        if not self.data or not name:
+            self.status.setText('Select a claim and enter a player name first.')
+            return
+        def get():
+            p=lookup(name)
+            return p,personal_stock(p['pid'])
+        def done(result):
+            p,(self.sources,self.failed)=result
+            self.profile=p
+            self.recount()
+            self.badge.setText(p['name']+'  ·  Skills synced')
+            self.mode.setEnabled(True)
+            self.mode.setCurrentText('My tasks')
+            self.render()
+            self.scan()
+        self.run(get,done,'Finding player skills…')
+
+    def scan(self):
+        if not self.data or not self.profile:
+            self.status.setText('Select a claim and load player skills first.')
+            return
+        def done(result):
+            self.mode.setCurrentText('My tasks')
+            self.render()
+            self.status.setText('Skill check complete. Verify tools, access, inputs and station unlocks in game.')
+        self.run(lambda:explore(self.data,self.goals,self.recipes,ROOT,True,
+                     lambda msg:setattr(self,'note',msg)),done,'Scanning recipe requirements…')
+
+    def recount(self,render=True):
+        if not self.raw:return
+        active={cb.text() for cb in self.filters if cb.isChecked()}
+        c,t,inv=self.raw
+        selected={k:v for k,v in self.sources.items() if k in active}
+        self.data,self.labels,self.counts=combine((c,t,inv if 'Claim' in active else {'buildings':[]}),
+                                                selected,(self.profile or {}).get('pid',''))
+        message='   •   '.join(f"{cb.text()} {sum(1 for v in self.counts.values() if v[cb.text()])} types"
+                                 for cb in self.filters if cb.text() in active)
+        if self.failed:message='Unavailable: '+', '.join(self.failed)+' · Excluded from totals'
+        elif not self.profile:message='Load a player for bag and house stock'
+        self.source_note.setText(message)
+        if render is not None:self.render()
+
+    def loaded(self,data):
+        self.raw=data
+        self.recount(None)
+        c,ts,inv=data
+        self.cid=str(c['entityId'])
+        self.title.setText(c['name'])
+        self.meta.setText(f"   {c['regionName']} · Region {c['regionId']}    /    Tier {c['tier']} {str(c.get('path') or '').title()}    /    Storage sites: {len(inv['buildings'])}")
+        self.results.clear()
+        self.results.addItem(c['name']+' · '+c['regionName'],self.cid)
+        self.stamp.setText('Sample plan' if self.demo else datetime.now().strftime('Synced  %H:%M'))
+        self.tech.clear()
+        choices=[t for t in ts if not t['isResearched'] and not t['cannotBeResearched'] and t['status'] in ('available','locked')]
+        choices.sort(key=lambda t:(t['status']!='available',t['techType']!='settlement',t['tier']))
+        for t in choices:self.tech.addItem(t['name']+' · '+t['status'],t)
+        old=self.state.get(self.cid)
+        done={str(t['id']) for t in ts if t['isResearched']}
+        self.goals=[g for g in old['goals'] if g.get('tid') not in done] if old else []
+        self.recipes=old['recipes'] if old else {}
+        if not old and choices and choices[0]['status']=='available':self.addtech()
+        else:self.render()
+        if not inv['buildings']:self.status.setText('No claim inventory returned. Claim storage counts as zero.')
+
+    def addtech(self):
+        t=self.tech.currentData()
+        if t and not any(g.get('tid')==str(t['id']) for g in self.goals):
+            self.goals.append(dict(tid=str(t['id']),name=t['name']))
+            self.render()
+
+    def catalogue(self):
+        def fill(items):
+            self.build.clear()
+            for x in items:
+                if x['showInCompendium']:self.build.addItem(x['name'],x['id'])
+            self.build.setCurrentIndex(-1)
+            self.loadbutton.hide()
+        self.run(lambda:api('buildings'),fill,'Loading construction catalog…')
+
+    def addbuilding(self):
+        i=self.build.findText(self.build.currentText())
+        if i<0 or not self.data:
+            self.status.setText('Connect a claim and choose a building from the catalog first.')
+            return
+        bid=self.build.itemData(i)
+        def add(g):
+            self.goals.append(dict(g,qty=self.qty.value()))
+            self.render()
+        self.run(lambda:building(bid),add,'Checking construction costs…')
+
+    def remove(self):
+        i=self.list.currentRow()
+        if i>=0:
+            self.goals.pop(i)
+            self.render()
+
+    def reset(self):
+        self.recipes={}
+        self.render()
+
+    def expand(self):
+        if self.mode.currentText()!='Claim plan':return
+        k=self.current()
+        if not k:return
+        if k in self.recipes:
+            self.recipes.pop(k)
+            self.render()
+        else:
+            def apply(r):
+                candidate={**self.recipes,k:r}
+                calculate(*self.data,self.goals,candidate)
+                self.recipes=candidate
+                self.render()
+            def route():
+                r=item_details(k)['craft']
+                if not r:raise ValueError('No guaranteed production recipe. Gather or trade for this item.')
+                return r
+            self.run(route,apply,'Checking crafting inputs…')
+
+    def current(self):
+        i=self.table.currentRow()
+        if i>=0 and i<len(self.keys):return self.keys[i]
+
+    def describe(self,*args):
+        if self.mode.currentText()!='Claim plan':
+            i=self.table.currentRow()
+            if 0<=i<len(getattr(self,'personal',[])):
+                msg=self.personal[i][1]
+                self.detail.setText(msg[:175]+('…' if len(msg)>175 else ''))
+                self.detail.setToolTip(msg)
+            return
+        k=self.current()
+        if not k:
+            self.detail.setText('Select a material to locate stock or plan a craft.')
+            self.craft.setEnabled(False)
+            return
+        loc='  ·  '.join(f'{n} × {q:,}' for n,q in self.locations[k].items() if q)
+        msg=loc or 'No stock recorded in unlocked slots.'
+        if k in self.jobs:
+            req=self.recipes[k].get('req',[])
+            if req and self.profile:
+                msg=' · '.join(f"{name} {self.profile['levels'].get(i,'?')} / {level} required" for i,level,name in req)+'   /   '+msg
+            times,station=self.jobs[k]
+            msg=f'{times:,} crafts at {station}   /   '+msg
+        self.detail.setToolTip(msg)
+        self.detail.setText(msg[:165]+('…' if len(msg)>165 else ''))
+        self.craft.setText('Collapse recipe' if k in self.recipes else 'Break into ingredients')
+        self.craft.setEnabled(k.startswith('item:') and self.need[k]>self.stock[k])
+
+    def personal_view(self,mode):
+        self.table.setRowCount(0)
+        self.keys=[]
+        self.personal=[]
+        if mode=='Inventory':
+            headers=['Material','Bags','House','Claim','Total']
+            q=self.filtertext.text().strip().casefold()
+            for k in sorted(self.counts,key=lambda x:self.labels.get(x,x)):
+                name=self.labels.get(k,k)
+                if q not in name.casefold():continue
+                values=self.counts[k]
+                loc='  ·  '.join(f'{n} × {v:,}' for n,v in self.locations[k].items())
+                self.personal.append(([name]+[format(values[x],',') for x in ('Bags','House','Claim')]+[format(sum(values.values()),',')],loc))
+            self.summary.setText(f'Inventory   /   {len(self.personal)} materials')
+        elif mode=='Skill levels':
+            headers=['Skill','Level','','','']
+            for i,n in sorted(self.profile['names'].items(),key=lambda x:x[1]):
+                self.personal.append(([n,str(self.profile['levels'].get(i,'—')),'','',''],
+                    'Levels reported by Bitjita. Missing skills are excluded from personal tasks.'))
+            self.summary.setText(self.profile['name']+'  /  Skills')
+        else:
+            headers=['Contribution','Short','Skill','You / Min','Task']
+            self.personal,unknown=tasks(self.data,self.goals,self.recipes,self.profile,ROOT,mode)
+            self.summary.setText(f'{len(self.personal)} skill matches'+(f'   ·   {unknown} unchecked' if unknown else ''))
+        self.table.setHorizontalHeaderLabels(headers)
+        self.lines=[]
+        self.detail.setText('No inventory matches.' if mode=='Inventory' else 'No matches yet. Scan ingredients or check the claim plan.')
+        for i,(fields,detail) in enumerate(self.personal):
+            self.lines.append('  |  '.join(fields)+'  •  '+detail)
+            self.table.insertRow(i)
+            for j,value in enumerate(fields):
+                cell=QTableWidgetItem(value)
+                cell.setToolTip(detail if j==0 else value)
+                if j==4:cell.setForeground(QColor('#70dfbd'))
+                self.table.setItem(i,j,cell)
+        if self.personal:self.table.setCurrentCell(0,0)
+        self.describe()
+
+    def render(self):
+        if not self.data:return
+        self.list.clear()
+        for g in self.goals:self.list.addItem((str(g['qty'])+' × ' if 'qty' in g else '')+g['name'])
+        self.need,self.stock,self.names,self.locations,self.jobs,steps=calculate(*self.data,self.goals,self.recipes)
+        route=' → '.join(steps)
+        self.steps.setToolTip(route)
+        self.steps.setText('Research order\n'+(route[:100] or 'No research planned'))
+        mode=self.mode.currentText()
+        if not self.profile and mode not in ('Claim plan','Inventory'):
+            self.mode.setCurrentText('Claim plan')
+            self.status.setText('Load a focused player to view skill matches.')
+            return
+        self.filtertext.setVisible(mode=='Inventory')
+        normal=mode=='Claim plan'
+        self.bar.setVisible(normal)
+        self.missing.setVisible(normal)
+        self.craft.setVisible(normal)
+        self.table.setHorizontalHeaderLabels(['Material','Need','In stock','Short','Action'])
+        for i,width in enumerate((79,90,78,104) if normal else (72,116,90,72),1):
+            self.table.setColumnHidden(i,mode=='Skill levels' and i>1)
+            self.table.setColumnWidth(i,width)
+        self.table.setRowCount(0)
+        self.keys=[]
+        ordered=sorted(self.need,key=lambda k:(self.need[k]<=self.stock[k],self.names[k]))
+        ready=sum(self.need[k]<=self.stock[k] for k in ordered)
+        self.summary.setText(f'Materials    {ready} / {len(ordered)} covered')
+        self.bar.setValue(round(100*ready/max(1,len(ordered))))
+        self.lines=[]
+        for k in ordered:
+            short=max(0,self.need[k]-self.stock[k])
+            action='Covered' if not short else 'Craft' if k in self.jobs else 'Needed'
+            if short:self.lines.append(f'{action}  {short:,} × {self.names[k]}')
+            if self.missing.isChecked() and not short:continue
+            i=len(self.keys)
+            self.keys.append(k)
+            self.table.insertRow(i)
+            for j,val in enumerate([self.names[k],f'{self.need[k]:,}',f'{self.stock[k]:,}',f'{short:,}',action]):
+                cell=QTableWidgetItem(val)
+                cell.setToolTip(val)
+                if j in (1,2,3):cell.setTextAlignment(Qt.AlignCenter)
+                if j>=3:cell.setForeground(QColor('#ffca81' if short else '#70dfbd'))
+                self.table.setItem(i,j,cell)
+        if self.keys:self.table.setCurrentCell(0,0)
+        self.describe()
+        if not normal:self.personal_view(mode)
+        if not self.demo:
+            self.state['profile']=self.profile
+            self.state['mode']=mode
+            self.state['last']=self.cid
+            self.state[self.cid]=dict(goals=self.goals,recipes=self.recipes)
+            ROOT.mkdir(parents=True,exist_ok=True)
+            tmp=self.file.with_suffix('.tmp')
+            try:
+                tmp.write_text(json.dumps(self.state))
+                tmp.replace(self.file)
+            except OSError:
+                self.status.setText('Cannot save locally. Changes will only last this session.')
+
+    def copy(self):
+        if not self.data:return
+        QApplication.clipboard().setText('\n'.join([self.title.text(),self.steps.text()]+self.lines))
+        self.status.setText('Copied the current list to the clipboard.')
+
+
+if __name__=='__main__':
+    app=QApplication(sys.argv)
+    app.setStyle('Fusion')
+    app.setStyleSheet(CSS)
+    window=Window()
+    window.show()
+    sys.exit(app.exec())
