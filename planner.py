@@ -1,8 +1,11 @@
 """Bitjita data adapter and shared-stock planner."""
 import json
+from fractions import Fraction
+from math import ceil
 from collections import Counter, defaultdict
 from graphlib import TopologicalSorter
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, parse_qs
+import re
 from urllib.request import Request, urlopen
 
 
@@ -10,7 +13,7 @@ def api(path, **query):
     url = 'https://bitjita.com/api/' + path
     if query:
         url += '?' + urlencode(query)
-    request = Request(url, headers={'User-Agent': 'BitClaimSync/0.2 (github.com/milkdudz-21/BitClaim-Sync)'})
+    request = Request(url, headers={'User-Agent': 'BitClaimSync/0.4 (github.com/milkdudz-21/BitClaim-Sync)'})
     with urlopen(request, timeout=25) as response:
         return json.load(response)
 
@@ -23,6 +26,14 @@ def sync(cid):
 
 def key(stack):
     return str(stack.get('item_type','item'))+':'+str(stack['item_id'])
+
+
+def label_for(labels,stack):
+    # Bitjita's combined item table shifts cargo IDs by UINT32_MAX.
+    raw=int(stack['item_id'])
+    if stack.get('item_type')=='cargo':
+        return labels.get('cargo:'+str(raw)) or labels.get(str(raw+4294967295)) or labels.get(str(raw)) or 'Unidentified cargo'
+    return labels.get(str(raw),'Unidentified material')
 
 
 def stacks(recipe):
@@ -39,20 +50,15 @@ def building(bid):
                 tech=r.get('requiredClaimTechIds',[]))
 
 
-def recipe(k):
-    kind, iid = k.split(':')
-    if kind != 'item':
-        raise ValueError('Cargo and claim supplies are tracked directly.')
-    for r in api('items/'+iid)['craftingRecipes']:
-        qty = sum(int(x['quantity']) for x in r.get('craftedItemStacks',[]) if key(x)==k)
-        if qty and stacks(r) and float(r.get('chance',1))==1 and all(key(x)!=k for x in stacks(r)):
-            return dict(inputs=stacks(r), output=qty, station=r.get('buildingName') or 'Hand craft',
-                        names={str(x['id']):x['name'] for x in r.get('consumedItems',[])})
-    raise ValueError('No guaranteed crafting recipe found. Gather, trade or supply this item directly.')
+class Jobs(dict):
+    """Primary processing batches and optional runs using stocked substitutes."""
+    def __init__(self):
+        super().__init__()
+        self.extra=defaultdict(list)
 
 
 def calculate(claim, techs, inv, goals, recipes):
-    stock, need, names, jobs = Counter(), Counter(), {}, {}
+    stock, need, names, jobs = Counter(), Counter(), {}, Jobs()
     locations = defaultdict(Counter)
     for b in inv['buildings']:
         for slot in b['inventory'] or []:
@@ -71,7 +77,7 @@ def calculate(claim, techs, inv, goals, recipes):
         for x in inputs:
             k = key(x)
             need[k] += times*int(x['quantity'])
-            names[k] = labels.get(str(x['item_id']), k)
+            names[k] = label_for(labels,x)
 
     def visit(tid):
         t = tech.get(str(tid))
@@ -102,7 +108,50 @@ def calculate(claim, techs, inv, goals, recipes):
         missing = need[k]-stock[k]
         if missing>0 and k in recipes:
             r=recipes[k]
-            count=(missing+r['output']-1)//r['output']
+            missing=Fraction(missing)
+            for alt in r.get('substitutes',[]):
+                if missing<=0:break
+                fish=alt['inputs'][0]
+                item=key(fish)
+                available=max(0,stock[item]-need[item])//int(fish['quantity'])
+                rate=Fraction(str(alt['output']))
+                runs=min(available,ceil(missing/rate))
+                if runs:
+                    add(alt['inputs'],alt['names'],runs)
+                    jobs.extra[k].append((runs,alt))
+                    missing-=runs*rate
+            count=max(0,ceil(missing/Fraction(str(r['output']))))
             jobs[k]=(count,r['station'])
             add(r['inputs'],r['names'],count)
     return {k:v for k,v in need.items() if v}, stock, names, locations, jobs, steps
+
+
+def linked_plan(url):
+    parts=urlsplit(url)
+    query=parse_qs(parts.fragment)
+    claim=query.get('claimIds',[''])[0]
+    shopping=query.get('shopping',[''])[0]
+    if parts.hostname!='bitcraftsync.app' or not re.fullmatch('[0-9]+',claim):
+        raise ValueError('Use a single-claim BitCraft Sync link.')
+    needs=Counter()
+    for pair in shopping.split(','):
+        match=re.fullmatch(r'([ic])[.]([0-9]+):([1-9][0-9]*)',pair)
+        if not match:raise ValueError('Expected a shopping list with item or cargo quantities.')
+        kind='item' if match[1]=='i' else 'cargo'
+        needs[kind+':'+match[2]]+=int(match[3])
+    return claim,needs
+
+
+def link_goals(techs,needs):
+    for t in techs:
+        if not t['isResearched'] and not t['cannotBeResearched']:
+            amounts=Counter()
+            for x in t['input']:amounts[key(x)]+=int(x['quantity'])
+            if amounts==needs:return [dict(tid=str(t['id']),name=t['name'])]
+    goals=[]
+    for k,n in needs.items():
+        kind,i=k.split(':')
+        name=api(('items/' if kind=='item' else 'cargo/')+i)[kind]['name']
+        goals.append(dict(name=name,qty=n,shopping=True,tech=[],names={i:name},
+                          inputs=[dict(item_id=int(i),item_type=kind,quantity=1)]))
+    return goals

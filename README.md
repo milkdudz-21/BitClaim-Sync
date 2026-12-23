@@ -8,25 +8,35 @@ Download [BitClaimSync.exe](https://github.com/milkdudz-21/BitClaim-Sync/release
 
 1. Type a claim name and press Enter or Search. Select the matching region if several names match. The first available settlement upgrade is preferred for a new plan.
 2. Add research or load the building catalog, select a building and quantity, and add it. Remove a selected goal to recalculate. Locked goals are forecasts. Check in-game unlock conditions and alternative paths.
-3. Select a row to see storage locations. Hover over long text for details. Use Break into ingredients on a missing item to plan whole batches of a guaranteed recipe. Repeat for deeper ingredients. Collapse a recipe or reset all expansions to return to direct requirements.
+3. Select a row to see storage locations. Hover over long text for details. Use Break into ingredients on a missing item to plan whole processing batches. Repeat for deeper ingredients. Collapse a recipe or reset all expansions to return to direct requirements.
 4. Shortages only hides covered lines. Copy list places the research order and missing amounts on the clipboard. Craft rows are planned outputs, so avoid buying both outputs and ingredients.
 5. Sync now updates public stock and research. Reopening refreshes the last claim. Each claim has independent goals and recipe selections in %LOCALAPPDATA%/BitClaimSync/plans.json. Enter submits the focused search. No global shortcuts.
 
+## Use a BitCraft Sync plan
+
+Paste a single-claim bitcraftsync.app link with claimIds and shopping into the claim search box. Press Enter. An exact match for an unresearched upgrade adds that goal once. Other shopping entries become individual goals. Existing goals stay in the plan. Open plan in BitCraft Sync sends the claim ID and total material goals to that site through a browser link. Player information and local inventory snapshots are excluded.
+
+## Read the waves
+
+Choose My tasks and a profession, then select a wave or search for a material or source. Gather shows units to collect. Craft and Partial show **processing batches**. The arrow points from the input toward the output. Wave 1 includes work available from storage. A Partial row consumes available inputs and a later wave uses the outstanding balance. The planner checks stored alternate fish before scheduling additional fishing. Buy rows identify vendor goods when the source is known.
+
+A tilde marks estimates. Reference yields uses the reference plan's inferred fish oil rates of 1.50 per Greenhorn Gorbu and 1.10 per Azure Centro. Weighted yields uses Bitjita's expected 1.55 and 1.05 respectively. Both use 0.55 per Rocky Aulono and 0.10 per standard shell-producing baitfish. Actual drops vary. Refresh stock after processing. The Estimates selector applies to the current plan. The reserve is separate from raw materials.
+
 ## Follow an upgrade from start to finish
 
-Open **My tasks** for the complete numbered sequence. Stage 1 collects missing resources and trade goods. Later stages group independent crafts that can be done together. Research prerequisites follow in sequence, then planned buildings. Stock already covering a requirement removes that work. The planner chooses one production path and combines shared shortages, so a material needed by several goals appears once.
+Open **My tasks** for the complete numbered sequence. Wave 1 includes missing resources and trade goods. Later waves group independent crafts that can be done together. Research prerequisites follow in sequence, then planned buildings. Stock already covering a requirement removes that work. The planner chooses one production path and combines shared shortages, so a material needed by several goals appears once.
 
 - Select a row to see how to obtain the material, earlier step numbers it depends on and which later steps use it. Hover over long details for the full list.
-- Choose a stage to focus on one part of the plan. **My skills only** hides team steps. Gather and Craft show your own matches in plan order. Original numbers stay the same across filters for a given plan. Syncing inventory or changing goals can renumber the plan.
-- Mint actions match the focused character. Gold marks team work, claim actions or unverified requirements. Scan indicates a missing lookup. Source indicates a material without a supported production route. Copy list includes stage headings and the visible numbered steps.
+- Choose a wave to focus on one part of the plan. **My skills only** hides team steps. Gather and Craft show your own matches in plan order. Original numbers stay the same across filters for a given plan. Syncing inventory or changing goals can renumber the plan.
+- Mint actions match the focused character. Gold marks team work, claim actions or unverified requirements. Scan indicates a missing lookup. Source indicates a material without a supported production route. Copy list includes wave headings and the visible numbered steps.
 
 ## Match tasks to a player
 
 Enter an exact character name under Focus player and press Enter or Load skills. The first ingredient scan can take several minutes. The selector near Scan ingredients switches among Claim plan, My tasks, Gather, Craft, Skill levels and Inventory. The personal views compare every reported level requirement with the focused player. Missing skill data never qualifies a task as a personal match. Changing the player switches the inventory too.
 
 - Select a task for its source, yield chance or station, tool and inputs. Hover for long details. You / Min shows current versus required skill. Gather quantities are shortages, not guaranteed yields. Craft steps show either prerequisite numbers or inputs in stock. Skill checks exclude access, equipped tools, knowledge and station availability.
-- The personal plan explores ingredient branches automatically, even through work that needs another specialist. It picks one guaranteed non-unpacking recipe with the fewest input stacks and stops at gathering sources. Alternative methods may exist. Manual expansions take priority. Scans run up to 40 levels and 55 new item lookups at a time. Repeat Scan ingredients for unchecked tasks or after changing goals. Cargo stays a direct requirement. Local recipe lookups are reused for 24 hours.
-- Inventory shows materials by source. Filter by name and select a row to locate stacks. The checkboxes recalculate all views. Bags includes the player inventory and wallet. House includes the focused character’s returned home containers, even outside the selected claim. Claim includes reported claim buildings. Duplicate container IDs count once. Toolbelts, private settlement stashes, personal caches and locked slots are excluded. Claim supplies remain a separate balance regardless of storage filters.
+- The personal plan explores ingredient branches automatically, even through work that needs another specialist. It follows direct recipes and item-list outputs, preferring standard journals, ordinary fish and processing stone over salvage. Alternative methods may exist. Manual expansions take priority. Scans run up to 40 levels and 55 new item lookups at a time. Repeat Scan ingredients for unchecked tasks or after changing goals. Cargo sources include fishing, mining and plant roots. Local recipe lookups are reused for 24 hours.
+- Inventory shows materials by source. Filter by name and select a row to locate stacks. The checkboxes recalculate all views. Bags includes the player inventory and wallet. House includes the focused characterâ€™s returned home containers, even outside the selected claim. Claim includes reported claim buildings. Duplicate container IDs count once. Toolbelts, private settlement stashes, personal caches and locked slots are excluded. Claim supplies remain a separate balance regardless of storage filters.
 - Sync now reloads skills, personal stock and the claim. Saved skills are labeled if unavailable. Inventory is read at runtime. The local plan stores the player name, ID, skill levels, goals and selected recipes. Review copied lists before sharing, especially inventory locations.
 
 ## Scope
@@ -82,11 +92,11 @@ Filter to personal contributions while keeping the original step numbers.
 
 ![Craft stage](screenshots/stage.png)
 
-One stage groups independent crafts.
+A selected wave groups independent crafts.
 
 ![Final stage](screenshots/finish.png)
 
-The last research step lists supplies and material costs.
+The final research step lists supplies and material costs.
 
 ![Gathering](screenshots/gather.png)
 
@@ -103,3 +113,15 @@ Sample player levels used for comparison.
 ![Inventory](screenshots/inventory.png)
 
 Material totals split by bags, home and settlement.
+
+![Fishing](screenshots/fishing.png)
+
+Fishing shows the catches and batches that produce oil and shells.
+
+![Mining](screenshots/mining.png)
+
+Mining groups ore, stone chunks and processing.
+
+![Foraging](screenshots/foraging.png)
+
+Foraging identifies plant roots and fibre production.

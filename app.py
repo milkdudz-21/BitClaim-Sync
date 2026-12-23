@@ -1,6 +1,6 @@
 from storage import personal_stock, combine
-from focus import lookup, explore, tasks, describe as item_details
-from planner import calculate,recipe,building,api,sync
+from focus import yield_route, lookup, explore, tasks, describe as item_details
+from planner import linked_plan,link_goals,calculate,building,api,sync
 import sys,json,os
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -58,7 +58,7 @@ def card(layout,stretch):
     layout.addWidget(frame,stretch)
     box=QVBoxLayout(frame)
     box.setContentsMargins(18,18,18,18)
-    box.setSpacing(11)
+    box.setSpacing(8)
     return box
 
 
@@ -83,9 +83,9 @@ class Window(QMainWindow):
         self.setCentralWidget(self.main)
         v=QVBoxLayout(self.main)
         v.setContentsMargins(24,18,24,14)
-        v.setSpacing(14)
+        v.setSpacing(9)
         self.search=QLineEdit()
-        self.search.setPlaceholderText('Claim name')
+        self.search.setPlaceholderText('Claim name or plan URL')
         self.search.setMaximumWidth(210)
         self.search.returnPressed.connect(self.find)
         self.results=QComboBox()
@@ -156,6 +156,7 @@ class Window(QMainWindow):
         self.list=QListWidget()
         l.addWidget(self.list,1)
         l.addWidget(button('Remove selected goal',self.remove))
+        l.addWidget(button('Open plan in BitCraft Sync ↗',self.open_reference))
         self.steps=label('')
         self.steps.setWordWrap(True)
         self.steps.setMaximumHeight(95)
@@ -168,14 +169,24 @@ class Window(QMainWindow):
         tools=QHBoxLayout(self.timeline)
         tools.setContentsMargins(0,0,0,0)
         self.phase=QComboBox()
-        self.phase.setMinimumWidth(205)
+        self.phase.setMinimumWidth(185)
+        self.profession=QComboBox()
+        self.profession.addItem('All professions')
+        self.profession.currentTextChanged.connect(self.render)
+        self.profession.setMinimumWidth(145)
+        self.yields=QComboBox()
+        self.yields.addItems(['Reference yields','Weighted yields'])
+        self.yields.setToolTip('Fish oil estimates: reference plan or weighted Bitjita output')
+        self.yields.setCurrentIndex(self.state.get('yield_mode',0))
+        self.yields.currentIndexChanged.connect(self.render)
         self.phase.activated.connect(self.render)
         self.mine=QCheckBox('My skills only')
         self.mine.toggled.connect(self.render)
         tools.addWidget(self.phase)
+        tools.addWidget(self.profession)
         tools.addWidget(self.mine)
         tools.addStretch()
-        tools.addWidget(label('Mint = you   /   Gold = team'))
+        tools.addWidget(self.yields)
         self.timeline.hide()
         r.addWidget(self.timeline)
         self.bar=QProgressBar()
@@ -187,7 +198,7 @@ class Window(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
         for i,width in enumerate((79,90,78,104),1):self.table.setColumnWidth(i,width)
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.verticalHeader().setDefaultSectionSize(32)
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -200,7 +211,8 @@ class Window(QMainWindow):
         self.detail.setFixedHeight(60)
         r.addWidget(self.detail)
         self.craft=button('Break into ingredients',self.expand)
-        row(r,self.craft,button('Reset recipes',self.reset),None,label('Stock excludes locked slots'))
+        self.legend=label('Stock excludes locked slots')
+        row(r,self.craft,button('Reset recipes',self.reset),None,self.legend)
         self.status=label('Read-only   /   Bitjita public data   •   Plans stay on this PC')
         self.status.setWordWrap(True)
         v.addWidget(self.status)
@@ -234,7 +246,21 @@ class Window(QMainWindow):
 
     def find(self):
         q=self.search.text().strip()
-        if q:self.run(lambda:api('claims',q=q,limit=100)['claims'],self.found,'Finding claims…')
+        if '://' in q:
+            def load():
+                cid,needs=linked_plan(q)
+                result=self.refresh_data(cid)
+                return cid,result,link_goals(result[0][1],needs)
+            def imported(payload):
+                cid,result,goals=payload
+                saved=self.state.setdefault(cid,dict(goals=[],recipes={}))
+                for g in goals:
+                    if g not in saved['goals']:saved['goals'].append(g)
+                self.search.clear()
+                self.refreshed(result)
+                if self.profile:self.scan()
+            self.run(load,imported,'Reading linked goals and claim inventory…')
+        elif q:self.run(lambda:api('claims',q=q,limit=100)['claims'],self.found,'Finding claims…')
 
     def found(self,claims):
         self.results.clear()
@@ -391,7 +417,7 @@ class Window(QMainWindow):
                 self.render()
             def route():
                 r=item_details(k)['craft']
-                if not r:raise ValueError('No guaranteed production recipe. Gather or trade for this item.')
+                if not r:raise ValueError('No processing recipe. Check gathering or vendor details under My tasks.')
                 return r
             self.run(route,apply,'Checking crafting inputs…')
 
@@ -419,7 +445,9 @@ class Window(QMainWindow):
             if req and self.profile:
                 msg=' · '.join(f"{name} {self.profile['levels'].get(i,'?')} / {level} required" for i,level,name in req)+'   /   '+msg
             times,station=self.jobs[k]
-            msg=f'{times:,} crafts at {station}   /   '+msg
+            prefix='Estimated ' if self.recipes[k].get('variable') else ''
+            other=''.join(f" + {n} from {next(iter(a['names'].values()))}" for n,a in self.jobs.extra.get(k,[]))
+            msg=f'{prefix}{times:,} crafts at {station}{other}   /   '+msg
         self.detail.setToolTip(msg)
         self.detail.setText(msg[:165]+('…' if len(msg)>165 else ''))
         self.craft.setText('Collapse recipe' if k in self.recipes else 'Break into ingredients')
@@ -446,27 +474,38 @@ class Window(QMainWindow):
                     'Levels reported by Bitjita. Missing skills are excluded from personal tasks.'))
             self.summary.setText(self.profile['name']+'  /  Skills')
         else:
-            headers=['Step  /  Material','Qty','Skill','You / Min','Action']
-            plan=tasks(self.data,self.goals,self.recipes,self.profile,ROOT)
+            headers=['Step  /  Output ← Input','Qty¹','Skill','You / Min','Action']
+            plan=tasks(self.data,self.goals,self.recipes,self.profile,ROOT,self.yields.currentIndex()==0)
+            wanted=self.profession.currentText()
+            self.profession.blockSignals(True)
+            self.profession.clear()
+            self.profession.addItems(['All professions']+sorted({f[2].split('  T')[0] for _,_,f,_ in plan}))
+            self.profession.setCurrentIndex(max(0,self.profession.findText(wanted)))
+            self.profession.blockSignals(False)
+            wanted=self.profession.currentText()
+            query=self.filtertext.text().strip().casefold()
             selected=self.phase.currentData()
             self.phase.clear()
-            self.phase.addItem('All stages',None)
+            self.phase.addItem('All waves',None)
             self.mine.setVisible(mode=='My tasks')
             choices={}
             self.stage_rows=[]
             for stage,mine,fields,detail in plan:
                 action=fields[-1]
-                if mode!='My tasks' and (action!=mode or not mine):continue
+                if self.profession.currentIndex() and fields[2].split('  T')[0]!=wanted:continue
+                if query and query not in (' '.join(fields)+' '+detail).casefold():continue
+                if mode!='My tasks' and (('Craft' if action=='Partial' else action)!=mode or not mine):continue
                 if mode=='My tasks' and self.mine.isChecked() and not mine:continue
                 title={'Craft':'Craft','Research':'Research','Build':'Build'}.get(action,'Gather & source')
-                choices[stage]=f'Stage {stage}  ·  {title}'
+                if stage==1 and action not in ('Research','Build'):title='Start now'
+                choices[stage]=f'Wave {stage}  ·  {title}'
                 self.stage_rows.append((stage,mine,fields,detail))
             for stage,title in choices.items():self.phase.addItem(title,stage)
             self.phase.setCurrentIndex(max(0,self.phase.findData(selected)))
             selected=self.phase.currentData()
             self.stage_rows=[x for x in self.stage_rows if not selected or x[0]==selected]
             for stage,mine,fields,detail in self.stage_rows:
-                self.personal.append((fields,f'Stage {stage}   /   '+detail))
+                self.personal.append((fields,f'Wave {stage}   /   '+detail))
             unknown=sum(x[2][-1]=='Scan' for x in plan)
             count=len(self.personal)
             matches=sum(x[1] for x in self.stage_rows)
@@ -501,9 +540,13 @@ class Window(QMainWindow):
             owner=('You' if mine else 'Team')+'  |  ' if timeline else ''
             self.lines.append(owner+'  |  '.join(fields)+'  •  '+detail)
             self.table.insertRow(i)
+            if timeline and len(fields[0])>32:self.table.setRowHeight(i,46)
             for j,value in enumerate(fields):
                 cell=QTableWidgetItem(value)
                 cell.setToolTip(detail if j==0 else value)
+                if timeline and j==2:
+                    color={'Fishing':'#72e6f5','Foraging':'#92e4a4','Mining':'#bbcde4','Scholar':'#d8b5ff','Hunting':'#ffa192','Farming':'#ffda86'}.get(value.split('  T')[0],'#e8f0f4')
+                    cell.setForeground(QColor(color))
                 if j==4:
                     color='#70dfbd'
                     if timeline and not mine:color='#ffca81'
@@ -518,7 +561,8 @@ class Window(QMainWindow):
         self.table.clearSpans()
         self.list.clear()
         for g in self.goals:self.list.addItem((str(g['qty'])+' × ' if 'qty' in g else '')+g['name'])
-        self.need,self.stock,self.names,self.locations,self.jobs,steps=calculate(*self.data,self.goals,self.recipes)
+        routes={k:yield_route(r,self.yields.currentIndex()==0) for k,r in self.recipes.items()}
+        self.need,self.stock,self.names,self.locations,self.jobs,steps=calculate(*self.data,self.goals,routes)
         route=' → '.join(steps)
         self.steps.setToolTip(route)
         self.steps.setText('Research order\n'+(route[:100] or 'No research planned'))
@@ -527,8 +571,14 @@ class Window(QMainWindow):
             self.mode.setCurrentText('Claim plan')
             self.status.setText('Load a focused player to view skill matches.')
             return
-        self.filtertext.setVisible(mode=='Inventory')
+        if getattr(self,'last_mode',None)!=mode:
+            self.filtertext.blockSignals(True)
+            self.filtertext.clear()
+            self.filtertext.blockSignals(False)
+        self.filtertext.setVisible(mode in ('Inventory','My tasks','Gather','Craft'))
+        self.filtertext.setPlaceholderText('Filter inventory…' if mode=='Inventory' else 'Find item or source…')
         self.timeline.setVisible(mode in ('My tasks','Gather','Craft'))
+        self.legend.setText('¹ Craft qty = batches   ·   ~ estimate   ·   Mint = you   ·   Gold = team' if mode in ('My tasks','Gather','Craft') else 'Stock excludes locked slots')
         if getattr(self,'last_mode',None)!=mode:self.phase.setCurrentIndex(0)
         self.last_mode=mode
         normal=mode=='Claim plan'
@@ -550,6 +600,9 @@ class Window(QMainWindow):
             short=max(0,self.need[k]-self.stock[k])
             action='Covered' if not short else 'Craft' if k in self.jobs else 'Needed'
             if short:self.lines.append(f'{action}  {short:,} × {self.names[k]}')
+            if k in self.jobs and self.jobs.extra.get(k):
+                for n,alt in self.jobs.extra[k]:
+                    self.lines.append(f"Use {n:,} batches of "+next(iter(alt['names'].values())))
             if self.missing.isChecked() and not short:continue
             i=len(self.keys)
             self.keys.append(k)
@@ -566,6 +619,7 @@ class Window(QMainWindow):
         if not self.demo:
             self.state['profile']=self.profile
             self.state['mode']=mode
+            self.state['yield_mode']=self.yields.currentIndex()
             self.state['last']=self.cid
             self.state[self.cid]=dict(goals=self.goals,recipes=self.recipes)
             ROOT.mkdir(parents=True,exist_ok=True)
@@ -575,6 +629,20 @@ class Window(QMainWindow):
                 tmp.replace(self.file)
             except OSError:
                 self.status.setText('Cannot save locally. Changes will only last this session.')
+
+    def open_reference(self):
+        if not self.data:return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from urllib.parse import urlencode
+        needs=calculate(*self.data,self.goals,{})[0]
+        shopping=','.join(('i.' if k.startswith('item:') else 'c.')+k.split(':')[1]+':'+str(n)
+                         for k,n in needs.items() if k!='supplies')
+        if not shopping:
+            self.status.setText('Add a goal with material costs first.')
+            return
+        fragment=urlencode(dict(claimIds=self.cid,shopping=shopping))
+        QDesktopServices.openUrl(QUrl('https://bitcraftsync.app/#'+fragment))
 
     def copy(self):
         if not self.data:return

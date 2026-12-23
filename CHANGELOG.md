@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Added profession filters, source search, linked shopping plans and wave-based batch quantities.
+- Fixed cargo labels, fishing byproducts, ore and plant gathering, and standard journal and stone routes.
+- Split on-hand partial batches from later work and added selectable fish oil yield estimates.
+- Added vendor details, profession screenshots and regression tests.
+
 ## 0.3.0
 
 - Ordered missing materials by dependency and added numbered stages through research and construction.

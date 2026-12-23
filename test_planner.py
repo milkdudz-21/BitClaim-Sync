@@ -70,3 +70,44 @@ class OrderTests(unittest.TestCase):
         data[2]['buildings'].append(dict(buildingName='Depot',inventory=[dict(contents=item(2,4))]))
         plan=ordered_tasks(data,[dict(tid='1')],routes,info,player)
         self.assertEqual([x[2][-1] for x in plan],['Craft','Research'])
+
+class SourceTests(unittest.TestCase):
+    def test_cargo_labels(self):
+        from planner import label_for
+        for raw,name in [(1632765422,'Exquisite Plant Roots'),(3003,'Elenvar Ore Chunk')]:
+            labels={str(raw+4294967295):name}
+            self.assertEqual(label_for(labels,dict(item_id=raw,item_type='cargo')),name)
+
+    def test_item_list_and_expected_output(self):
+        from unittest.mock import patch
+        from focus import describe
+        row=dict(name='Process Rocky Minni',targetId=5110012,outputQuantity=.1,chance=.1,
+                 craftedItemStacks=[item(5220019,1)],consumedItemStacks=[item(5110016,1)],
+                 consumedItems=[dict(id=5110016,name='Rocky Minni')])
+        with patch('focus.api',return_value=dict(craftingRecipes=[row])):
+            route=describe('item:5110012')['craft']
+        self.assertTrue(route['variable'])
+        goals=[dict(inputs=[item(5110012,46)],qty=1,names={},tech=[])]
+        need,*_=calculate({'supplies':0},[],{'buildings':[]},goals,{'item:5110012':route})
+        self.assertEqual(need['item:5110016'],460)
+
+    def test_stocked_alternative_and_partial_batches(self):
+        from focus import ordered_tasks
+        alt=dict(inputs=[item(1,1)],names={'1':'Dolo'},output=.5,station='Dock',req=[])
+        primary=dict(inputs=[item(2,1)],names={'2':'Gorbu'},output=1.5,station='Dock',
+                     substitutes=[alt],req=[],variable=True)
+        data=({'supplies':0},[],{'buildings':[dict(buildingName='Depot',inventory=[
+            dict(contents=item(1,8)),dict(contents=item(2,2))])]})
+        goals=[dict(inputs=[item(3,13)],qty=1,names={'3':'Oil'},tech=[],shopping=True)]
+        rows=ordered_tasks(data,goals,{'item:3':primary},{},dict(levels={}))
+        self.assertEqual([r[2][1] for r in rows],['~4','8','2','~4'])
+        self.assertEqual([r[0] for r in rows],[1,1,1,2])
+
+    def test_link(self):
+        from planner import linked_plan,link_goals
+        claim,items=linked_plan('https://bitcraftsync.app/#claimIds=123&shopping=i.99%3A70%2Ci.88%3A5625')
+        self.assertEqual(claim,'123')
+        t=dict(name='Upgrade',id=1,isResearched=False,cannotBeResearched=False,
+               input=[item(88,5625),item(99,70)])
+        self.assertEqual(link_goals([t],items),[dict(name='Upgrade',tid='1')])
+        with self.assertRaises(ValueError):linked_plan('https://example.org/#claimIds=123&shopping=i.99:70')
