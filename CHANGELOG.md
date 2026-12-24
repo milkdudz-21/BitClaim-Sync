@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Added a compact always-on-top overlay with six views, search, wave and profession filters, and adjustable opacity.
+- Added F8 to switch layouts, F5 to sync and --overlay for direct launch with a saved claim.
+- Matched the Windows 11 title bar to the planner and added a custom tower icon for the window, taskbar and executable.
+
 ## 0.4.0
 
 - Added profession filters, source search, linked shopping plans and wave-based batch quantities.

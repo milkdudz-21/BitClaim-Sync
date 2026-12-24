@@ -1,5 +1,7 @@
 # BitClaim Sync
 
+<img src="assets/claim.svg" width="88" alt="Gold tower inside mint sync arrows">
+
 Windows planner for BitCraft Online settlements. Compare research and building costs with public storage, find the containers holding a material, and copy a shortage list to your team. Plans are local and read-only with respect to the game.
 
 ## Run
@@ -11,6 +13,20 @@ Download [BitClaimSync.exe](https://github.com/milkdudz-21/BitClaim-Sync/release
 3. Select a row to see storage locations. Hover over long text for details. Use Break into ingredients on a missing item to plan whole processing batches. Repeat for deeper ingredients. Collapse a recipe or reset all expansions to return to direct requirements.
 4. Shortages only hides covered lines. Copy list places the research order and missing amounts on the clipboard. Craft rows are planned outputs, so avoid buying both outputs and ingredients.
 5. Sync now updates public stock and research. Reopening refreshes the last claim. Each claim has independent goals and recipe selections in %LOCALAPPDATA%/BitClaimSync/plans.json. Enter submits the focused search. No global shortcuts.
+
+## Windows overlay
+
+Select a claim and click **Overlay** or press **F8**. A resizable, always-on-top window shows the current plan. Drag its title bar to reposition it. Use borderless or windowed game mode if an exclusive fullscreen game covers the overlay.
+
+| Control | Effect |
+| --- | --- |
+| F8 or Planner | Switch between the full planner and the overlay |
+| F5 or Sync | Refresh the claim and focused player |
+| Opacity | Adjust the overlay from 45% to 100% |
+| View menu | Switch between tasks, gathering, crafts, claim stock, skills and inventory |
+| Find item | Search tasks, sources or inventory in the compact view |
+
+Keyboard shortcuts work while BitClaim Sync has focus. Set goals, stock sources and the focused player in the full planner. To start directly in compact mode with a saved claim, run `BitClaimSync.exe --overlay`. The overlay appears after the initial sync. The normal launch opens the full window. Both modes use a custom icon. Windows 11 supports the matching native dark title bar and mint text. Older versions may use system colors.
 
 ## Use a BitCraft Sync plan
 
@@ -56,7 +72,7 @@ python app.py
 .\build.ps1
 ~~~
 
-The build writes dist/BitClaimSync.exe. The UI uses PySide6. This independent fan project uses Bitjita public data and was inspired by [BitCraft Sync](https://bitcraftsync.app/).
+The build runs make_icon.py to render assets/claim.svg into a ten-size Windows icon, embeds the icon and writes dist/BitClaimSync.exe. The UI uses PySide6. This independent fan project uses Bitjita public data and was inspired by [BitCraft Sync](https://bitcraftsync.app/).
 
 ## Screenshots
 
@@ -125,3 +141,13 @@ Mining groups ore, stone chunks and processing.
 ![Foraging](screenshots/foraging.png)
 
 Foraging identifies plant roots and fibre production.
+
+## Compact views
+
+| My tasks with fishing selected | Claim requirements |
+| --- | --- |
+| ![Fishing overlay](screenshots/overlay.png) | ![Claim plan overlay](screenshots/overlay-claim-plan.png) |
+| Gathering by wave | Crafting batches |
+| ![Gather overlay](screenshots/overlay-gather.png) | ![Craft overlay](screenshots/overlay-craft.png) |
+| Inventory across storage sources | Focused player levels |
+| ![Inventory overlay](screenshots/overlay-inventory.png) | ![Skill overlay](screenshots/overlay-skill-levels.png) |

@@ -1,3 +1,4 @@
+from overlay import OverlayMode, ICON, app_identity
 from storage import personal_stock, combine
 from focus import yield_route, lookup, explore, tasks, describe as item_details
 from planner import linked_plan,link_goals,calculate,building,api,sync
@@ -9,13 +10,15 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
     QLabel,QPushButton,QLineEdit,QComboBox,QListWidget,QTableWidget,QTableWidgetItem,
     QHeaderView,QSpinBox,QCheckBox,QProgressBar,QAbstractItemView,QFrame)
 from PySide6.QtCore import Qt,QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor,QIcon
 
 ROOT=Path(os.getenv('LOCALAPPDATA',Path.home()))/'BitClaimSync'
 CSS="""
 QWidget {background:#101922;color:#e8f0f4;font: 10pt "Segoe UI";}
 QFrame#card {background:#18252f;border:1px solid #2a3b47;border-radius:12px;}
 QLabel,QCheckBox {background:transparent;}
+QCheckBox::indicator {width:12px;height:12px;border:1px solid #638391;border-radius:3px;background:#12202b;}
+QCheckBox::indicator:checked {background:#70dfbd;border:2px solid #395f60;width:10px;height:10px;}
 QLabel#brand {font:700 17pt "Segoe UI";color:#72e2c2}
 QLabel#title {font:600 19pt "Segoe UI";}
 QLabel#section {font:600 12pt "Segoe UI";}
@@ -62,7 +65,7 @@ def card(layout,stretch):
     return box
 
 
-class Window(QMainWindow):
+class Window(OverlayMode,QMainWindow):
     def __init__(self, demo=False):
         super().__init__()
         self.demo=demo
@@ -84,6 +87,12 @@ class Window(QMainWindow):
         v=QVBoxLayout(self.main)
         v.setContentsMargins(24,18,24,14)
         v.setSpacing(9)
+        outer=v
+        header=QWidget()
+        outer.addWidget(header)
+        v=QVBoxLayout(header)
+        v.setContentsMargins(0,0,0,0)
+        v.setSpacing(9)
         self.search=QLineEdit()
         self.search.setPlaceholderText('Claim name or plan URL')
         self.search.setMaximumWidth(210)
@@ -92,7 +101,9 @@ class Window(QMainWindow):
         self.results.setFixedWidth(235)
         self.results.activated.connect(self.select)
         self.results.addItem('Choose a claim')
-        row(v,label('◆  BitClaim Sync','brand'),None,self.search,button('Search',self.find),
+        emblem=QLabel()
+        emblem.setPixmap(QIcon(str(ICON)).pixmap(36,36))
+        row(v,emblem,label('BitClaim Sync','brand'),button('Overlay  F8',self.toggle_overlay),None,self.search,button('Search',self.find),
             self.results,button('Sync now',self.reload,True))
         self.title=label('Find your settlement','title')
         self.meta=label('Search by claim name, then choose your region.')
@@ -127,6 +138,7 @@ class Window(QMainWindow):
         self.filtertext.hide()
         self.source_note=label('')
         row(v,label('Count stock from'),*self.filters,self.source_note,None,self.filtertext)
+        v=outer
         body=QHBoxLayout()
         body.setSpacing(15)
         v.addLayout(body,1)
@@ -164,7 +176,8 @@ class Window(QMainWindow):
         self.summary=label('Materials','section')
         self.missing=QCheckBox('Shortages only')
         self.missing.toggled.connect(self.render)
-        row(r,self.summary,None,self.missing,button('Copy list',self.copy,True))
+        self.copy_button=button('Copy list',self.copy,True)
+        row(r,self.summary,None,self.missing,self.copy_button)
         self.timeline=QWidget()
         tools=QHBoxLayout(self.timeline)
         tools.setContentsMargins(0,0,0,0)
@@ -212,10 +225,16 @@ class Window(QMainWindow):
         r.addWidget(self.detail)
         self.craft=button('Break into ingredients',self.expand)
         self.legend=label('Stock excludes locked slots')
-        row(r,self.craft,button('Reset recipes',self.reset),None,self.legend)
+        footer=QWidget()
+        r.addWidget(footer)
+        bottom=QVBoxLayout(footer)
+        bottom.setContentsMargins(0,0,0,0)
+        row(bottom,self.craft,button('Reset recipes',self.reset),None,self.legend)
         self.status=label('Read-only   /   Bitjita public data   •   Plans stay on this PC')
         self.status.setWordWrap(True)
         v.addWidget(self.status)
+        self.setup_overlay(v,l.parentWidget(),r,header,footer)
+        self.start_compact='--overlay' in sys.argv and not demo
         self.timer=QTimer(self)
         self.timer.timeout.connect(self.poll)
         if self.profile:
@@ -229,6 +248,7 @@ class Window(QMainWindow):
         if self.timer.isActive():return
         self.main.setEnabled(False)
         self.status.setText(msg)
+        if self.compact:self.hint.setText('Syncing…')
         self.done=done
         self.task=self.pool.submit(fn)
         self.timer.start(80)
@@ -242,7 +262,9 @@ class Window(QMainWindow):
         self.main.setEnabled(True)
         self.status.setText('Bitjita   /   Public inventory snapshot   •   Check access and reserves before spending.')
         try:self.done(self.task.result())
-        except Exception as e:self.status.setText('Update stopped • '+str(e)[:145]+'   Try again or choose another goal.')
+        except Exception as e:
+            self.status.setText('Update stopped • '+str(e)[:145]+'   Try again or choose another goal.')
+            if self.compact:self.hint.setText('Sync failed · F5 to retry')
 
     def find(self):
         q=self.search.text().strip()
@@ -364,6 +386,9 @@ class Window(QMainWindow):
         self.recipes=old['recipes'] if old else {}
         if not old and choices and choices[0]['status']=='available':self.addtech()
         else:self.render()
+        if self.start_compact:
+            self.start_compact=False
+            self.toggle_overlay()
         if not inv['buildings']:self.status.setText('No claim inventory returned. Claim storage counts as zero.')
 
     def addtech(self):
@@ -430,6 +455,8 @@ class Window(QMainWindow):
             i=self.table.currentRow()
             if 0<=i<len(getattr(self,'display_details',[])):
                 msg=self.display_details[i]
+                if self.compact and self.mode.currentText() in ('My tasks','Craft','Gather') and self.table.item(i,3):
+                    msg='Level '+self.table.item(i,3).text()+'   /   '+msg
                 self.detail.setText(msg[:175]+('…' if len(msg)>175 else ''))
                 self.detail.setToolTip(msg)
             return
@@ -616,6 +643,7 @@ class Window(QMainWindow):
         if self.keys:self.table.setCurrentCell(0,0)
         self.describe()
         if not normal:self.personal_view(mode)
+        self.refresh_overlay()
         if not self.demo:
             self.state['profile']=self.profile
             self.state['mode']=mode
@@ -653,7 +681,9 @@ class Window(QMainWindow):
 
 
 if __name__=='__main__':
+    app_identity()
     app=QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(ICON)))
     app.setStyle('Fusion')
     app.setStyleSheet(CSS)
     window=Window()
