@@ -8,9 +8,11 @@ def personal_stock(pid):
     sources={}
     failed=[]
     try:
-        sources['Bags']=[api(root+'/inventories')]
+        doc=api(root+'/inventories')
+        sources['Bags']=[doc]
+        sources['Cache']=[doc]
     except Exception:
-        failed.append('Bags')
+        failed.extend(['Bags','Cache'])
     sources['House']=[]
     try:
         for h in api(root+'/housing'):
@@ -27,7 +29,7 @@ def combine(data,personal,pid):
     totals=defaultdict(Counter)
     seen=set()
     buildings=[]
-    for source,docs in [('Bags',personal.get('Bags',[])),('House',personal.get('House',[])),('Claim',[claim])]:
+    for source,docs in [('Bags',personal.get('Bags',[])),('Cache',personal.get('Cache',[])),('House',personal.get('House',[])),('Claim',[claim])]:
         for doc in docs:
             for group,prefix in [('items','item:'),('cargos','cargo:')]:
                 table=doc.get(group) or []
@@ -36,8 +38,12 @@ def combine(data,personal,pid):
             for b in doc.get('buildings',doc.get('inventories',[])):
                 ident=str(b['entityId'])
                 if ident in seen:continue
-                if source=='Bags':
-                    if str(b.get('ownerEntityId'))!=pid or b.get('inventoryName') not in ('Inventory','Wallet'):continue
+                if source in ('Bags','Cache'):
+                    if source=='Cache':
+                        if str(b.get('playerOwnerEntityId'))!=pid:continue
+                        name=(b.get('inventoryName') or '').casefold()
+                        if 'personal cache' not in name:continue
+                    elif str(b.get('ownerEntityId'))!=pid or b.get('inventoryName') not in ('Inventory','Wallet'):continue
                     slots=[]
                     for pocket in b['pockets']:
                         s=pocket.get('contents')

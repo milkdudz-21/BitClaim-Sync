@@ -126,7 +126,7 @@ class Window(OverlayMode,QMainWindow):
         row(v,label('Focus player','section'),self.player,button('Load skills',self.focus_player),
             self.badge,None,button('Scan ingredients',self.scan),self.mode)
         self.filters=[]
-        for text in ['Bags','House','Claim']:
+        for text in ['Bags','Cache','House','Claim']:
             cb=QCheckBox(text)
             cb.setChecked(True)
             cb.toggled.connect(self.recount)
@@ -310,7 +310,7 @@ class Window(OverlayMode,QMainWindow):
             try:
                 profile=lookup(self.profile['name'])
                 return data,profile,personal_stock(profile['pid'])
-            except Exception:return data,None,({},['Bags','House'])
+            except Exception:return data,None,({},['Bags','Cache','House'])
         return data,None,({},[])
 
     def refreshed(self,result):
@@ -362,7 +362,7 @@ class Window(OverlayMode,QMainWindow):
         message='   •   '.join(f"{cb.text()} {sum(1 for v in self.counts.values() if v[cb.text()])} types"
                                  for cb in self.filters if cb.text() in active)
         if self.failed:message='Unavailable: '+', '.join(self.failed)+' · Excluded from totals'
-        elif not self.profile:message='Load a player for bag and house stock'
+        elif not self.profile:message='Load a player for bag, cache and house stock'
         self.source_note.setText(message)
         if render is not None:self.render()
 
@@ -485,14 +485,14 @@ class Window(OverlayMode,QMainWindow):
         self.keys=[]
         self.personal=[]
         if mode=='Inventory':
-            headers=['Material','Bags','House','Claim','Total']
+            headers=['Material','Bags','Cache','House','Claim','Total']
             q=self.filtertext.text().strip().casefold()
             for k in sorted(self.counts,key=lambda x:self.labels.get(x,x)):
                 name=self.labels.get(k,k)
                 if q not in name.casefold():continue
                 values=self.counts[k]
                 loc='  ·  '.join(f'{n} × {v:,}' for n,v in self.locations[k].items())
-                self.personal.append(([name]+[format(values[x],',') for x in ('Bags','House','Claim')]+[format(sum(values.values()),',')],loc))
+                self.personal.append(([name]+[format(values[x],',') for x in ('Bags','Cache','House','Claim')]+[format(sum(values.values()),',')],loc))
             self.summary.setText(f'Inventory   /   {len(self.personal)} materials')
         elif mode=='Skill levels':
             headers=['Skill','Level','','','']
@@ -574,7 +574,7 @@ class Window(OverlayMode,QMainWindow):
                 if timeline and j==2:
                     color={'Fishing':'#72e6f5','Foraging':'#92e4a4','Mining':'#bbcde4','Scholar':'#d8b5ff','Hunting':'#ffa192','Farming':'#ffda86'}.get(value.split('  T')[0],'#e8f0f4')
                     cell.setForeground(QColor(color))
-                if j==4:
+                if j==len(fields)-1:
                     color='#70dfbd'
                     if timeline and not mine:color='#ffca81'
                     cell.setForeground(QColor(color))
@@ -612,6 +612,7 @@ class Window(OverlayMode,QMainWindow):
         self.bar.setVisible(normal)
         self.missing.setVisible(normal)
         self.craft.setVisible(normal)
+        self.table.setColumnCount(6 if mode=='Inventory' else 5)
         self.table.setHorizontalHeaderLabels(['Material','Need','In stock','Short','Action'])
         for i,width in enumerate((79,90,78,104) if normal else (72,116,90,72),1):
             self.table.setColumnHidden(i,mode=='Skill levels' and i>1)

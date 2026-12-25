@@ -13,7 +13,7 @@ def api(path, **query):
     url = 'https://bitjita.com/api/' + path
     if query:
         url += '?' + urlencode(query)
-    request = Request(url, headers={'User-Agent': 'BitClaimSync/0.4 (github.com/milkdudz-21/BitClaim-Sync)'})
+    request = Request(url, headers={'User-Agent': 'BitClaimSync/0.6 (github.com/milkdudz-21/BitClaim-Sync)'})
     with urlopen(request, timeout=25) as response:
         return json.load(response)
 

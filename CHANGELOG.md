@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- Added focused-player Personal Cache stock to planning, with an independent checkbox and a Cache column in both inventory views.
+
 ## 0.5.0
 
 - Added a compact always-on-top overlay with six views, search, wave and profession filters, and adjustable opacity.

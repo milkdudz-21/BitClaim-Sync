@@ -107,6 +107,8 @@ class OverlayMode:
             widths=(61,88,66,65) if timeline else (57,63,60,65)
         else:
             widths=(79,90,78,104) if mode=='Claim plan' else (72,116,90,72)
+        if mode=='Inventory':
+            widths=(48,54,54,52,60) if self.compact else (64,68,68,68,84)
         for i,width in enumerate(widths,1):
             self.table.setColumnWidth(i,width)
         self.detail.setFixedHeight(72 if self.compact else 60)
